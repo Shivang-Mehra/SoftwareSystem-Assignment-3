@@ -44,3 +44,18 @@ void sfree(void *mem_ptr)
 
     freelist_add_to_front(header);
 }
+
+void allocator_list_dump(void)
+{
+    freelist_print();
+}
+
+size_t allocator_free_mem_size(void)
+{
+    return freelist_total_free();
+}
+
+size_t allocator_req_mem(size_t payload_size)
+{
+    return payload_size + HEADER_SIZE;   
+}

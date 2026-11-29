@@ -1,4 +1,5 @@
 #include "freelist.h"
+#include <stdio.h>
 
 static common_header_t *head = NULL;
 
@@ -63,4 +64,26 @@ void freelist_add_to_front(common_header_t *block)
 {
     block->next = head;
     head = block;
+}
+
+size_t freelist_total_free(void)
+{
+    size_t total = 0;
+    for (common_header_t *block = head; block != NULL; block = block->next)
+        total += (size_t)block->size;
+    return total;
+}
+
+void freelist_print(void)
+{
+    if (head == NULL) {
+        printf("(empty)\n");
+        return;
+    }
+    for (common_header_t *block = head; block != NULL; block = block->next) {
+        printf("[%d]", block->size);
+        if (block->next != NULL)
+            printf(" -> ");
+    }
+    printf("\n");
 }

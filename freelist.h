@@ -17,4 +17,7 @@ common_header_t *freelist_find_first_fit(size_t bytes_wanted,common_header_t **b
 void *freelist_split_block(common_header_t *block_before, common_header_t *block, size_t bytes_wanted);
 void freelist_add_to_front(common_header_t *block);
 
+size_t freelist_total_free(void);
+void freelist_print(void);
+
 #endif
