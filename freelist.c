@@ -1,0 +1,66 @@
+#include "freelist.h"
+
+static common_header_t *head = NULL;
+
+void freelist_init(void *memory, size_t total_bytes)
+{
+    head = (common_header_t *)memory;           
+    head->size = (int)(total_bytes - HEADER_SIZE); 
+    head->next = NULL;                          
+}
+
+common_header_t *freelist_head(void)
+{
+    return head;
+}
+
+common_header_t *freelist_find_first_fit(size_t bytes_wanted,
+                                         common_header_t **block_before)
+{
+    common_header_t *before = NULL;     
+    common_header_t *current = head;
+
+    while (current != NULL) {
+        if ((size_t)current->size >= bytes_wanted) {
+            *block_before = before;
+            return current;             
+        }
+        before = current;
+        current = current->next;
+    }
+    return NULL;                        
+}
+
+void *freelist_split_block(common_header_t *block_before, common_header_t *block, size_t bytes_wanted)
+{
+    
+    common_header_t *replacement;
+
+    if ((size_t)block->size >= bytes_wanted + HEADER_SIZE) {       
+        common_header_t *leftover =
+            (common_header_t *)((char *)block + HEADER_SIZE + bytes_wanted);
+
+        leftover->size = (int)(block->size - bytes_wanted - HEADER_SIZE);
+        leftover->next = block->next;
+
+        block->size = (int)bytes_wanted;    
+        replacement = leftover;
+    } else {
+        replacement = block->next;
+    }
+
+   
+    if (block_before != NULL)
+        block_before->next = replacement;
+    else
+        head = replacement;
+    
+        block->next = NULL;                 
+    return (char *)block + HEADER_SIZE; 
+}
+
+void freelist_add_to_front(common_header_t *block)
+{
+    block->next = head;
+    head = block;
+}

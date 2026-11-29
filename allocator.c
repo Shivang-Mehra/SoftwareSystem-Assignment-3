@@ -1,0 +1,46 @@
+#include <sys/mman.h>
+#include <limits.h>
+#include "allocator.h"
+#include "freelist.h"
+
+static int memory_ready = 0;
+
+static void *get_mem_block(void *addr, size_t mem_size)
+{
+    void *block = mmap(addr, mem_size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    if (block == MAP_FAILED)
+        return NULL;
+    return block;
+}
+
+void *smalloc(size_t num_bytes)
+{
+    if (num_bytes == 0 || num_bytes > INT_MAX)
+        return NULL;
+
+    
+    if (!memory_ready) {
+        void *memory = get_mem_block(NULL, MEM_SIZE);
+        if (memory == NULL)
+            return NULL;
+        freelist_init(memory, MEM_SIZE);
+        memory_ready = 1;
+    }
+    
+    common_header_t *block_before = NULL;
+    common_header_t *block = freelist_find_first_fit(num_bytes, &block_before);
+
+    if (block == NULL)
+        return NULL;
+    return freelist_split_block(block_before, block, num_bytes);
+}
+
+void sfree(void *mem_ptr)
+{
+    if (mem_ptr == NULL)
+        return;
+
+    common_header_t *header = (common_header_t *)((char *)mem_ptr - HEADER_SIZE);
+
+    freelist_add_to_front(header);
+}
