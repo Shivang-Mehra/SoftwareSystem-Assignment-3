@@ -15,8 +15,7 @@ common_header_t *freelist_head(void)
     return head;
 }
 
-common_header_t *freelist_find_first_fit(size_t bytes_wanted,
-                                         common_header_t **block_before)
+common_header_t *freelist_find_first_fit(size_t bytes_wanted, common_header_t **block_before)
 {
     common_header_t *before = NULL;     
     common_header_t *current = head;
@@ -31,6 +30,51 @@ common_header_t *freelist_find_first_fit(size_t bytes_wanted,
     }
     return NULL;                        
 }
+
+common_header_t *freelist_find_best_fit(size_t bytes_wanted, common_header_t **block_before)
+{
+    common_header_t *best = NULL;           
+    common_header_t *best_before = NULL;   
+    common_header_t *before = NULL;
+    common_header_t *current = head;
+
+    while (current != NULL) {
+        if ((size_t)current->size >= bytes_wanted) {
+            if (best == NULL || current->size < best->size) {
+                best = current;
+                best_before = before;
+            }
+        }
+        before = current;
+        current = current->next;
+    }
+
+    if (best != NULL) {
+        *block_before = best_before;
+    }
+    return best;
+}
+
+void freelist_add_in_order(common_header_t *block, common_header_t **block_before)
+{
+    common_header_t *before = NULL;
+    common_header_t *current = head;
+
+    while (current != NULL && current < block) {
+        before = current;
+        current = current->next;
+    }
+    block->next = current;
+    if (before != NULL) {
+        before->next = block;
+    }    
+    else {
+        head = block;
+    }
+    *block_before = before;
+}
+
+
 
 void *freelist_split_block(common_header_t *block_before, common_header_t *block, size_t bytes_wanted)
 {
@@ -51,11 +95,11 @@ void *freelist_split_block(common_header_t *block_before, common_header_t *block
     }
 
    
-    if (block_before != NULL)
+    if (block_before != NULL) {
         block_before->next = replacement;
-    else
+    } else {
         head = replacement;
-    
+    }
         block->next = NULL;                 
     return (char *)block + HEADER_SIZE; 
 }
@@ -82,8 +126,9 @@ void freelist_print(void)
     }
     for (common_header_t *block = head; block != NULL; block = block->next) {
         printf("[%d]", block->size);
-        if (block->next != NULL)
+        if (block->next != NULL) {
             printf(" -> ");
+            }
     }
     printf("\n");
 }
