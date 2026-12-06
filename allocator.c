@@ -46,8 +46,11 @@ void *smalloc(size_t num_bytes)
     }
     
     common_header_t *block_before = NULL;
-    common_header_t *block = freelist_find_best_fit(num_bytes, &block_before);
-
+    #if USE_BEST_FIT
+        common_header_t *block = freelist_find_best_fit(num_bytes, &block_before);
+    #else
+        common_header_t *block = freelist_find_first_fit(num_bytes, &block_before);
+    #endif
     if (block == NULL) {
         return NULL;
     }
@@ -63,7 +66,9 @@ void sfree(void *mem_ptr)
     common_header_t *header = (common_header_t *)((char *)mem_ptr - HEADER_SIZE);
     common_header_t *block_before = NULL;
     freelist_add_in_order(header, &block_before);
-    merge(block_before, header);
+    #if USE_MERGE
+        merge(block_before, header);
+    #endif
 }
 
 void allocator_list_dump(void)
@@ -79,4 +84,9 @@ size_t allocator_free_mem_size(void)
 size_t allocator_req_mem(size_t payload_size)
 {
     return payload_size + HEADER_SIZE;   
+}
+
+void allocator_stats(size_t *nodes, size_t *free_bytes, size_t *largest)
+{
+    freelist_count(nodes, free_bytes, largest);
 }

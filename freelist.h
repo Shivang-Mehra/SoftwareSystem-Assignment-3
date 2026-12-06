@@ -1,4 +1,3 @@
-#ifndef FREELIST_H
 #define FREELIST_H
 
 #include <stddef.h>
@@ -31,5 +30,4 @@ void freelist_add_to_front(common_header_t *block);
 
 size_t freelist_total_free(void);
 void freelist_print(void);
-
-#endif
+void freelist_count(size_t *nodes, size_t *total, size_t *largest);

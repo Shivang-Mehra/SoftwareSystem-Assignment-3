@@ -81,7 +81,7 @@ void *freelist_split_block(common_header_t *block_before, common_header_t *block
     
     common_header_t *replacement;
 
-    if ((size_t)block->size >= bytes_wanted + HEADER_SIZE) {       
+    if ((size_t)block->size > bytes_wanted + HEADER_SIZE + 8) {       
         common_header_t *leftover =
             (common_header_t *)((char *)block + HEADER_SIZE + bytes_wanted);
 
@@ -132,3 +132,14 @@ void freelist_print(void)
     }
     printf("\n");
 }
+
+void freelist_count(size_t *nodes, size_t *total, size_t *largest){
+    *nodes = *total = *largest = 0;
+    for(common_header_t *b = head; b!= NULL; b=b->next){
+        (*nodes) ++;
+        *total += (size_t)b->size;
+        if((size_t)b->size > *largest){
+            *largest = (size_t)b->size;
+        }
+    }
+}  
