@@ -27,6 +27,9 @@ int main(void) {
     int failure_seen = 0;
 
     
+    // per-zone maximum external fragmentation (added for Task 5)
+    double zone_frag_max[ZONE_COUNT] = {0.0};
+
     size_t fail_nodes = 0, fail_F = 0, fail_L = 0;
     size_t fail_req_size = 0;
 
@@ -77,6 +80,14 @@ int main(void) {
        
 
         if (nodes > freelist_len_max) freelist_len_max = nodes;
+
+        // per-zone fragmentation (added for Task 5)
+        for (int z = 0; z < ZONE_COUNT; ++z) {
+            size_t zn = 0, zF = 0, zL = 0;
+            allocator_zone_stats((zone_id_t)z, &zn, &zF, &zL);
+            double zf = (zF > 0) ? (1.0 - (double)zL / (double)zF) : 0.0;
+            if (zf > zone_frag_max[z]) zone_frag_max[z] = zf;
+        }
 
         double ext_frag = (F > 0) ? (1.0 - (double)L / (double)F) : 0.0;
         if (ext_frag > ext_frag_max) ext_frag_max = ext_frag;
@@ -131,6 +142,17 @@ int main(void) {
     printf("\nExternal Fragmentation (1 - L/F): \n");
     printf("\tFinal: %.4f\n", final_ext_frag);
     printf("\tMaximum: %.4f\n", ext_frag_max);
+
+    // Per-zone external fragmentation (added for Task 5)
+    static const char *zone_names[ZONE_COUNT] = { "TINY", "SMALL", "MEDIUM" };
+    printf("\nExternal Fragmentation per Zone (1 - L/F): \n");
+    for (int z = 0; z < ZONE_COUNT; ++z) {
+        size_t zn = 0, zF = 0, zL = 0;
+        allocator_zone_stats((zone_id_t)z, &zn, &zF, &zL);
+        double zf = (zF > 0) ? (1.0 - (double)zL / (double)zF) : 0.0;
+        printf("\t%-6s Final: %.4f   Maximum: %.4f\n", zone_names[z], zf, zone_frag_max[z]);
+    }
+    printf("\tOverall (combined L and F) Final: %.4f   Maximum: %.4f\n", final_ext_frag, ext_frag_max);
 
     printf("\n");
 

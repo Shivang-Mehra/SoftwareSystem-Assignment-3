@@ -1,42 +1,40 @@
 #include "freelist.h"
 #include <stdio.h>
 
-static common_header_t *head = NULL;
-
-void freelist_init(void *memory, size_t total_bytes)
+void freelist_init(zone_t *zone, void *memory, size_t total_bytes)
 {
-    head = (common_header_t *)memory;           
-    head->size = (int)(total_bytes - HEADER_SIZE); 
-    head->next = NULL;                          
+    zone->head = (common_header_t *)memory;
+    zone->head->size = (int)(total_bytes - HEADER_SIZE);
+    zone->head->next = NULL;
 }
 
-common_header_t *freelist_head(void)
+common_header_t *freelist_head(const zone_t *zone)
 {
-    return head;
+    return zone->head;
 }
 
-common_header_t *freelist_find_first_fit(size_t bytes_wanted, common_header_t **block_before)
+common_header_t *freelist_find_first_fit(zone_t *zone, size_t bytes_wanted, common_header_t **block_before)
 {
-    common_header_t *before = NULL;     
-    common_header_t *current = head;
+    common_header_t *before = NULL;
+    common_header_t *current = zone->head;
 
     while (current != NULL) {
         if ((size_t)current->size >= bytes_wanted) {
             *block_before = before;
-            return current;             
+            return current;
         }
         before = current;
         current = current->next;
     }
-    return NULL;                        
+    return NULL;
 }
 
-common_header_t *freelist_find_best_fit(size_t bytes_wanted, common_header_t **block_before)
+common_header_t *freelist_find_best_fit(zone_t *zone, size_t bytes_wanted, common_header_t **block_before)
 {
-    common_header_t *best = NULL;           
-    common_header_t *best_before = NULL;   
+    common_header_t *best = NULL;
+    common_header_t *best_before = NULL;
     common_header_t *before = NULL;
-    common_header_t *current = head;
+    common_header_t *current = zone->head;
 
     while (current != NULL) {
         if ((size_t)current->size >= bytes_wanted) {
@@ -55,10 +53,10 @@ common_header_t *freelist_find_best_fit(size_t bytes_wanted, common_header_t **b
     return best;
 }
 
-void freelist_add_in_order(common_header_t *block, common_header_t **block_before)
+void freelist_add_in_order(zone_t *zone, common_header_t *block, common_header_t **block_before)
 {
     common_header_t *before = NULL;
-    common_header_t *current = head;
+    common_header_t *current = zone->head;
 
     while (current != NULL && current < block) {
         before = current;
@@ -67,79 +65,75 @@ void freelist_add_in_order(common_header_t *block, common_header_t **block_befor
     block->next = current;
     if (before != NULL) {
         before->next = block;
-    }    
-    else {
-        head = block;
+    } else {
+        zone->head = block;
     }
     *block_before = before;
 }
 
-
-
-void *freelist_split_block(common_header_t *block_before, common_header_t *block, size_t bytes_wanted)
+void *freelist_split_block(zone_t *zone, common_header_t *block_before, common_header_t *block, size_t bytes_wanted)
 {
-    
     common_header_t *replacement;
 
-    if ((size_t)block->size > bytes_wanted + HEADER_SIZE + 8) {       
+    if ((size_t)block->size > bytes_wanted + HEADER_SIZE + 8) {
         common_header_t *leftover =
             (common_header_t *)((char *)block + HEADER_SIZE + bytes_wanted);
 
         leftover->size = (int)(block->size - bytes_wanted - HEADER_SIZE);
         leftover->next = block->next;
 
-        block->size = (int)bytes_wanted;    
+        block->size = (int)bytes_wanted;
         replacement = leftover;
     } else {
         replacement = block->next;
     }
 
-   
     if (block_before != NULL) {
         block_before->next = replacement;
     } else {
-        head = replacement;
+        zone->head = replacement;
     }
-        block->next = NULL;                 
-    return (char *)block + HEADER_SIZE; 
+    block->next = NULL;
+    return (char *)block + HEADER_SIZE;
 }
 
-void freelist_add_to_front(common_header_t *block)
+void freelist_add_to_front(zone_t *zone, common_header_t *block)
 {
-    block->next = head;
-    head = block;
+    block->next = zone->head;
+    zone->head = block;
 }
 
-size_t freelist_total_free(void)
+size_t freelist_total_free(const zone_t *zone)
 {
     size_t total = 0;
-    for (common_header_t *block = head; block != NULL; block = block->next)
+    for (common_header_t *block = zone->head; block != NULL; block = block->next)
         total += (size_t)block->size;
     return total;
 }
 
-void freelist_print(void)
+void freelist_print(const zone_t *zone)
 {
-    if (head == NULL) {
+    if (zone->head == NULL) {
         printf("(empty)\n");
         return;
     }
-    for (common_header_t *block = head; block != NULL; block = block->next) {
+    for (common_header_t *block = zone->head; block != NULL; block = block->next) {
         printf("[%d]", block->size);
         if (block->next != NULL) {
             printf(" -> ");
-            }
+        }
     }
     printf("\n");
 }
 
-void freelist_count(size_t *nodes, size_t *total, size_t *largest){
+void freelist_count(const zone_t *zone, size_t *nodes, size_t *total, size_t *largest)
+{
     *nodes = *total = *largest = 0;
-    for(common_header_t *b = head; b!= NULL; b=b->next){
-        (*nodes) ++;
+    for (common_header_t *b = zone->head; b != NULL; b = b->next) {
+        (*nodes)++;
         *total += (size_t)b->size;
-        if((size_t)b->size > *largest){
+        if ((size_t)b->size > *largest) {
             *largest = (size_t)b->size;
         }
     }
-}  
+}
