@@ -1,0 +1,6 @@
+run,mem_size_MB,total_requests,memory_requested_MB,memory_allocated_MB,successful_allocations,successful_requests_pct,successful_bytes_pct,requests_before_first_failure,mem_allocated_before_failure_MB,free_mem_at_failure_KB,request_size_at_failure_KB,utilization_at_failure,BTF_x_MEM_SIZE,freelist_final,freelist_max,extfrag_final,extfrag_max,tiny_frag_final,tiny_frag_max,small_frag_final,small_frag_max,medium_frag_final,medium_frag_max,failed
+1,10.00,50000,781.05,463.82,36799,73.60,59.38,428,6.54,3576.65,17.03,0.65,0.65,138,153,0.4030,0.5778,0.0000,0.0011,0.0532,0.0952,0.9087,0.9687,1
+2,10.00,50000,781.75,459.81,36480,72.96,58.82,417,6.45,3655.99,8.98,0.64,0.65,144,147,0.3898,0.5762,0.0001,0.0015,0.0556,0.0911,0.9105,0.9715,1
+3,10.00,50000,780.25,465.88,36927,73.85,59.71,413,6.48,3632.26,26.35,0.65,0.65,137,146,0.4052,0.5770,0.0004,0.0012,0.0338,0.0899,0.9312,0.9700,1
+4,10.00,50000,781.19,459.17,36398,72.80,58.78,411,6.41,3692.48,15.66,0.64,0.64,141,145,0.3960,0.5758,0.0000,0.0017,0.0469,0.0986,0.9026,0.9696,1
+5,10.00,50000,781.10,463.71,36675,73.35,59.37,404,6.43,3698.22,31.88,0.64,0.64,138,143,0.3939,0.5757,0.0006,0.0012,0.0468,0.0878,0.9320,0.9728,1
