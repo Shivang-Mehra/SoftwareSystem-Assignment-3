@@ -147,7 +147,11 @@ size_t allocator_free_mem_size(void)
 {
     size_t total = 0;
     for (int z = 0; z < ZONE_COUNT; z++) {
-        total += freelist_total_free(&zones[z]);
+        if (zones[z].base == NULL) {
+            total += zones[z].size - HEADER_SIZE;  // not yet mapped, so its all free
+        } else {
+            total += freelist_total_free(&zones[z]);
+        }
     }
     return total;
 }
