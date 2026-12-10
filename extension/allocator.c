@@ -280,6 +280,10 @@ size_t allocator_free_mem_size(void)
 {
     size_t total = 0;
     for (int z = 0; z < ZONE_COUNT; z++) {
+        if (zones[z].base == NULL) {
+            total += zones[z].size - HEADER_SIZE;
+            continue;
+        }
         size_t n, f, l;
         zone_free_stats((zone_id_t)z, &n, &f, &l);
         total += f;

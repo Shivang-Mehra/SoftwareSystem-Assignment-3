@@ -1,41 +1,59 @@
 # Custom Memory Allocator (`smalloc` / `sfree`)
 
-Our own versions of `malloc` and `free`, managing memory obtained from the OS with `mmap`. The project is about free-space management: free lists, splitting blocks, best-fit allocation, merging neighbouring free blocks, stress testing, size-class arenas and two extensions.
+This is our own take on `malloc` and `free`, using memory we get from the OS with `mmap`. We started with a single free list, added best-fit and merging, stress tested it, split the heap into three size-class arenas, and then built two extensions on top.
 
-| Part | What | Section |
-|---|---|---|
-| Sections 1 to 3 | Single-heap allocator: free list, best-fit, merge | [Sections 1 to 3](#sections-13-the-allocator) |
-| Task 4 | Stress testing the single heap | [Task 4](#task-4-stress-testing-the-allocator-version-2-single-heap) |
-| Task 5 | Size-class arenas (TINY / SMALL / MEDIUM) | [Task 5](#task-5-size-class-arenas) |
-| Task 6 | Extensions: debugging and safety, TINY slab | [Task 6](#task-6-extensions) |
+| Part | What | Code | Write-up |
+|---|---|---|---|
+| Sections 1 to 3 | Single heap: free list, best-fit, merge | `single_heap/` | [Sections 1 to 3](#sections-13-the-allocator) |
+| Task 4 | Stress testing the single heap | `single_heap/` | [Task 4](#task-4-stress-testing-the-allocator-version-2-single-heap) |
+| Task 5 | TINY / SMALL / MEDIUM arenas | root folder | [Task 5](#task-5-size-class-arenas) |
+| Task 6 | Debugging checks and a TINY slab allocator | `extension/` | [Task 6](#task-6-extensions) |
 
-The Task 4 figures were measured on the single-heap allocator, before Task 5 replaced the heap with three arenas. The Task 5 and 6 figures use the zoned allocator.
+We kept each stage in its own folder so the earlier results can still be reproduced.
 
 ## Files
 
+In each version, `freelist.c` handles the list itself (find, split, insert, statistics) and knows nothing about `mmap`. `allocator.c` provides `smalloc`, `sfree`, merging and the helpers the tests use.
+
 | File | Purpose |
 |---|---|
-| `freelist.h` / `freelist.c` | The free list: block header type and list operations (find, split, insert in address order, statistics). Knows nothing about `mmap`. |
-| `allocator.h` / `allocator.c` | `smalloc`, `sfree`, `merge`, the `mmap` wrapper, zone logic and the helper functions used by the tests. Uses the freelist API. |
-| `slab.h` / `slab.c` | Slab allocator for the TINY zone (Task 6, only used with `USE_SLAB=1`). |
-| `main.c` | The provided basic test program (unchanged). |
-| `allocation_stress_test.c` | Stress test used for Task 4 (single heap). |
-| `allocation_stress_test_zones.c` | Stress test used for Task 5 and 6 (adds per-zone figures and the first-failure snapshot). |
-| `sweep.py` | Task 4: builds each configuration, runs it 5 times, writes `sweep_results.csv` and `sweep_summary.csv`. |
-| `run_zoned.py` | Task 5 and 6: builds and runs the zoned stress test, writes `zoned_results.csv`. |
-| `zone_test.c` | Task 5: correctness test of the zones. |
-| `debug_test.c`, `slab_test.c`, `bench.c` | Task 6: tests and benchmarks. |
+| `main.c` | The provided basic test, unchanged. |
+| `allocator.*`, `freelist.*` | The zoned allocator (Task 5). |
+| `zone_test.c` | Correctness test for the zones. |
+| `allocation_stress_test.c` | Stress test with per-zone figures and the first-failure snapshot. |
+| `run_zoned.py`, `zoned_results.csv` | Runs the zoned stress test and stores the results. |
+| `single_heap/` | The single-heap allocator, its stress test, `sweep.py` and the Task 4 results. |
+| `extension/` | The zoned allocator plus `slab.c`, `debug_test.c`, `slab_test.c` and `bench.c`. |
+
+## Building and running
+
+You'll need Linux, macOS or WSL, since the code relies on `mmap`.
+
+Zoned allocator, from the root folder:
+
+```
+gcc -Wall -Wextra main.c allocator.c freelist.c -o basic_test && ./basic_test
+gcc -Wall -Wextra zone_test.c allocator.c freelist.c -o zone_test && ./zone_test
+```
+
+The handout's 1024-byte test runs on the single heap. First set `MEM_SIZE` to `1024` in `single_heap/allocator.h`, then:
+
+```
+cp main.c single_heap/
+cd single_heap
+gcc -Wall -Wextra main.c allocator.c freelist.c -o basic_test && ./basic_test
+```
+
+`main.c` has to be copied in, otherwise it picks up the root `allocator.h`. Set `MEM_SIZE` back to `(10 * 1024 * 1024)` before running the stress tests.
 
 ### Compile-time switches
 
 | Switch | Default | Meaning |
 |---|---|---|
 | `USE_BEST_FIT` | 1 | 1 = best-fit, 0 = first-fit |
-| `USE_MERGE` | 1 | 1 = `sfree` merges adjacent free blocks, 0 = only inserts in address order |
-| `USE_SLAB` | 0 | 1 = slab allocator for the TINY zone (Task 6) |
-| `ALLOC_DEBUG` | 0 | 1 = double-free, bad-pointer, write-after-free and leak detection (Task 6) |
-
-The default build is best-fit with merging and both extensions off.
+| `USE_MERGE` | 1 | 1 = `sfree` merges neighbouring free blocks, 0 = it only inserts them in address order |
+| `USE_SLAB` | 0 | `extension/` only: slab allocator for the TINY zone |
+| `ALLOC_DEBUG` | 0 | `extension/` only: double-free, bad-pointer, write-after-free and leak detection |
 
 ## Sections 1–3: the allocator
 
@@ -105,7 +123,7 @@ after:   [hdr: 100][100 user bytes][hdr: 776 free ....]
 
 ### Method
 
-`allocation_stress_test.c` issues 50,000 random `smalloc` requests against a single 10 MB heap (`MEM_SIZE` = 10 x 1024 x 1024). It keeps up to `LIVE` = 512 allocations live, replacing them round-robin, and frees one random live block every `D_FREQ` = 128 requests to create holes. After every request it records the free-list length and the external fragmentation `1 - L/F` (L = largest free block, F = total free bytes). At the first failed `smalloc` it records a snapshot (requests and bytes served so far, free bytes, failing request size, heap utilization).
+We used `single_heap/allocation_stress_test.c`, which makes 50,000 random `smalloc` requests against a 10 MB heap. It keeps up to `LIVE` = 512 allocations alive, replacing them round-robin, and frees a random one every `D_FREQ` = 128 requests to punch holes in the heap. After each request it records the free-list length and the external fragmentation `1 - L/F` (L = largest free block, F = total free bytes). The first time `smalloc` fails, it also takes a snapshot of how much had been served, how much was still free and how big the failing request was.
 
 The allocator has two compile-time switches, so every case is the same code built with different flags:
 
@@ -114,7 +132,14 @@ The allocator has two compile-time switches, so every case is the same code buil
 | `USE_BEST_FIT` | first-fit | best-fit |
 | `USE_MERGE` | `sfree` only inserts the block in address order | `sfree` also calls `merge` to coalesce adjacent free blocks |
 
-`sweep.py` builds each configuration, runs it 5 times (the test seeds `rand()` from the clock, so each run differs) and writes `sweep_results.csv` (one row per run, all 17 required metrics) and `sweep_summary.csv` (means per setting). The tables below are means over 5 runs.
+`sweep.py` does the repetitive part: it builds each configuration, runs it 5 times and writes every run to `sweep_results.csv`, with the averages in `sweep_summary.csv`. The test seeds `rand()` from the clock, so no two runs are identical. The tables below are 5-run means. To reproduce them:
+
+```
+cd single_heap
+python3 sweep.py --fix-size-macro
+```
+
+This overwrites the two CSV files.
 
 The provided test defines `MAX_REQ_SIZE` as `32 * 1024` without parentheses, so `rand() % MAX_REQ_SIZE` evaluates as `(rand() % 32) * 1024`. All runs here use the parenthesised form `(32 * 1024)`, which gives uniformly random sizes up to 32 KB, as the comment in the file describes.
 
@@ -215,7 +240,13 @@ Correctness was checked with a small test: requests either side of every zone bo
 
 ### Method
 
-The same `allocation_stress_test.c` as in Task 4 was used with the same parameters (50,000 requests, `LIVE` = 512, `D_FREQ` = 128, `MAX_REQ_SIZE` = 32 KB with the macro parenthesised), extended to also print external fragmentation for each zone and, at the first failed allocation, each zone's free bytes and largest free block (output only, no change to the allocator). The zoned allocator (best-fit, merge enabled) was run 5 times. The comparison baseline is the single-heap allocator at the same 10 MB with best-fit and merge (Task 4, Case 3), also 5 runs. All figures are means with the minimum to maximum across runs in brackets. Per-run values are in `zoned_results.csv`.
+We reused the Task 4 stress test with the same parameters (50,000 requests, `LIVE` = 512, `D_FREQ` = 128, sizes up to 32 KB), and extended it to print fragmentation for each zone, plus each zone's free bytes and largest free block at the first failure. Only the output changed, not the allocator. We ran the zoned version (best-fit, merge on) 5 times and compared it with the 10 MB single heap from Task 4, Case 3. Figures are means, with the range across runs in brackets. Individual runs are in `zoned_results.csv`.
+
+To run it again (this overwrites that file):
+
+```
+python3 run_zoned.py --stress allocation_stress_test.c
+```
 
 ### Results: zoned allocator
 
@@ -303,7 +334,7 @@ Two extensions were added to the size-class allocator from Task 5. Both are comp
 | `-DALLOC_DEBUG=1` | Debugging and memory safety | `allocator.c`, `freelist.h`, `slab.c` |
 | `-DUSE_SLAB=1` | Slab (fixed-size chunk) allocator for the TINY zone | `slab.c`, `slab.h`, `allocator.c` |
 
-Building with a switch needs `slab.c` in the source list only when `USE_SLAB=1` (or when `ALLOC_DEBUG=1` is combined with it); the existing build commands still work with both switches off.
+Everything for this task is in `extension/`. The commands under [Reproducing](#reproducing) should be run from inside that folder.
 
 ### Extension A: debugging and memory safety
 
@@ -406,15 +437,17 @@ Multithreaded arenas, the third direction in the assignment, were not attempted.
 ### Reproducing
 
 ```
+cd extension
+
 # tests
 gcc -Wall -Wextra -O1 -I . -DALLOC_DEBUG=1 debug_test.c allocator.c freelist.c slab.c -o debug_test && ./debug_test
 gcc -Wall -Wextra -O1 -I . -DUSE_SLAB=1 -DALLOC_DEBUG=1 debug_test.c allocator.c freelist.c slab.c -o debug_test_slab && ./debug_test_slab
 gcc -Wall -Wextra -O1 -I . -DUSE_SLAB=1 slab_test.c allocator.c freelist.c slab.c -o slab_test && ./slab_test
 
-# benchmarks (modes: capacity, churn, mixed; the second argument is the random seed)
+# benchmarks (modes: capacity, churn, mixed; the number is the random seed)
 gcc -O2 -I . bench.c allocator.c freelist.c slab.c -o bench_list && ./bench_list churn 1
 gcc -O2 -I . -DUSE_SLAB=1 bench.c allocator.c freelist.c slab.c -o bench_slab && ./bench_slab churn 1
 
-# stress test with a switch on
-python3 run_zoned.py --runs 5 --stress allocation_stress_test_zones.c --cflags=-DUSE_SLAB=1
+# stress test with the slab on
+python3 run_zoned.py --runs 5 --stress ../allocation_stress_test.c --cflags=-DUSE_SLAB=1
 ```

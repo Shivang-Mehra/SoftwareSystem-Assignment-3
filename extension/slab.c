@@ -178,7 +178,7 @@ slab_status_t slab_free(void *ptr)
 
 #if ALLOC_DEBUG
     if (pg->cls == PAGE_UNUSED) {
-        return SLAB_BAD_POINTER;                /
+        return SLAB_BAD_POINTER;                
     }
     unsigned s = class_size[pg->cls];
     if (off % s != 0 || off / s >= pg->bump) {
