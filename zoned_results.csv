@@ -1,6 +1,6 @@
-run,mem_size_MB,total_requests,memory_requested_MB,memory_allocated_MB,successful_allocations,successful_requests_pct,successful_bytes_pct,requests_before_first_failure,mem_allocated_before_failure_MB,free_mem_at_failure_KB,request_size_at_failure_KB,utilization_at_failure,BTF_x_MEM_SIZE,freelist_final,freelist_max,extfrag_final,extfrag_max,tiny_frag_final,tiny_frag_max,small_frag_final,small_frag_max,medium_frag_final,medium_frag_max,failed
-1,10.00,50000,781.05,463.82,36799,73.60,59.38,428,6.54,3576.65,17.03,0.65,0.65,138,153,0.4030,0.5778,0.0000,0.0011,0.0532,0.0952,0.9087,0.9687,1
-2,10.00,50000,781.75,459.81,36480,72.96,58.82,417,6.45,3655.99,8.98,0.64,0.65,144,147,0.3898,0.5762,0.0001,0.0015,0.0556,0.0911,0.9105,0.9715,1
-3,10.00,50000,780.25,465.88,36927,73.85,59.71,413,6.48,3632.26,26.35,0.65,0.65,137,146,0.4052,0.5770,0.0004,0.0012,0.0338,0.0899,0.9312,0.9700,1
-4,10.00,50000,781.19,459.17,36398,72.80,58.78,411,6.41,3692.48,15.66,0.64,0.64,141,145,0.3960,0.5758,0.0000,0.0017,0.0469,0.0986,0.9026,0.9696,1
-5,10.00,50000,781.10,463.71,36675,73.35,59.37,404,6.43,3698.22,31.88,0.64,0.64,138,143,0.3939,0.5757,0.0006,0.0012,0.0468,0.0878,0.9320,0.9728,1
+run,mem_size_MB,total_requests,memory_requested_MB,memory_allocated_MB,successful_allocations,successful_requests_pct,successful_bytes_pct,requests_before_first_failure,mem_allocated_before_failure_MB,free_mem_at_failure_KB,request_size_at_failure_KB,utilization_at_failure,BTF_x_MEM_SIZE,freelist_final,freelist_max,extfrag_final,extfrag_max,tiny_frag_final,tiny_frag_max,small_frag_final,small_frag_max,medium_frag_final,medium_frag_max,fail_tiny_free_KB,fail_small_free_KB,fail_medium_free_KB,fail_medium_largest_KB,failed
+1,10.00,50000,780.61,461.98,36678,73.36,59.18,435,6.48,3628.71,25.36,0.65,0.65,147,153,0.3777,0.5762,0.0006,0.0014,0.0502,0.0799,0.9523,0.9717,1023.87,2573.57,31.28,23.52,1
+2,10.00,50000,779.62,462.06,36619,73.24,59.27,399,6.39,3710.21,28.12,0.64,0.64,145,154,0.3905,0.5696,0.0003,0.0016,0.0216,0.0921,0.9391,0.9690,1023.86,2665.70,20.65,18.07,1
+3,10.00,50000,780.83,461.36,36731,73.46,59.09,391,6.34,3782.38,22.06,0.63,0.63,142,150,0.4213,0.5753,0.0002,0.0014,0.0797,0.1357,0.9425,0.9705,1023.94,2745.77,12.67,6.81,1
+4,10.00,50000,780.64,464.07,36818,73.64,59.45,423,6.45,3679.71,25.21,0.64,0.65,137,141,0.3873,0.5754,0.0006,0.0014,0.0385,0.0955,0.9177,0.9710,1023.66,2629.31,26.74,22.33,1
+5,10.00,50000,781.03,460.61,36529,73.06,58.98,417,6.41,3668.38,13.51,0.64,0.64,143,149,0.3944,0.4998,0.0002,0.0014,0.0466,0.1024,0.9257,0.9705,1023.69,2643.30,1.39,1.39,1

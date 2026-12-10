@@ -25,7 +25,8 @@ COLUMNS = [
     "request_size_at_failure_KB", "utilization_at_failure", "BTF_x_MEM_SIZE",
     "freelist_final", "freelist_max", "extfrag_final", "extfrag_max",
     "tiny_frag_final", "tiny_frag_max", "small_frag_final", "small_frag_max",
-    "medium_frag_final", "medium_frag_max", "failed",
+    "medium_frag_final", "medium_frag_max",
+    "fail_tiny_free_KB", "fail_small_free_KB", "fail_medium_free_KB", "fail_medium_largest_KB", "failed",
 ]
 
 
@@ -73,6 +74,12 @@ def parse(out):
         m = re.search(name + r"\s+Final:\s*" + NUM + r"\s+Maximum:\s*" + NUM, zone)
         row[name.lower() + "_frag_final"] = m.group(1) if m else ""
         row[name.lower() + "_frag_max"] = m.group(2) if m else ""
+    # per-zone free memory at the first failure (only present when a failure occurred)
+    for name in ("TINY", "SMALL", "MEDIUM"):
+        m = re.search(name + r"\s+Free:\s*" + NUM + r"\s+Largest:\s*" + NUM, fail)
+        row["fail_" + name.lower() + "_free_KB"] = m.group(1) if m else ""
+        if name == "MEDIUM":
+            row["fail_medium_largest_KB"] = m.group(2) if m else ""
     return row
 
 
@@ -111,9 +118,6 @@ def main():
         if not os.path.exists(f):
             sys.exit(f"Missing {f}: run this from the folder with the zoned files.")
     text = open(args.stress).read()
-    if "allocator_zone_stats" not in text:
-        sys.exit(f"{args.stress} has no per-zone fragmentation code (allocator_zone_stats). "
-                 "Use the zoned version of the stress test, not the original.")
     if not args.original_macro:
         text = fix_macro(text)
 

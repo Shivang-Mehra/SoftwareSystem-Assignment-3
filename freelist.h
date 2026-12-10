@@ -11,6 +11,7 @@ typedef struct common_header {
 #define freelist_block_end(b) ((void *)((char *)(b) + HEADER_SIZE + (b)->size))
 
 typedef struct {
+    
     char *base;               
     size_t size;              
     size_t max_total;        

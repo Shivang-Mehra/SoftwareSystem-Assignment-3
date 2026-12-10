@@ -1,165 +1,174 @@
-#!/usr/bin/env python3
-"""Run the zoned (size-class arena) allocator through the stress test, several times.
+#include <stdio.h>
+#include <stdlib.h>
+#include <time.h>
+#include "allocator.h"   // smalloc, sfree, allocator_stats
 
-Run from the folder holding the ZONED allocator.c, allocator.h, freelist.c, freelist.h
-and allocation_stress_test_zones.c:
+// Tunable Parameters (keep these value to test all version first)
+#define N_REQUESTS   50000         // total number of allocation requests
+#define MAX_REQ_SIZE 32 * 1024     // cap on a single request size (bytes)
+#define D_FREQ       128           // every D_FREQ allocations, free a random live block to create holes
+#define LIVE         512           // number of concurrently live allocations to keep
 
-    python3 run_zoned.py                       # 5 runs
-    python3 run_zoned.py --runs 10
-    python3 run_zoned.py --stress allocation_stress_test.c      # if your file has another name
-    python3 run_zoned.py --compare single_heap/sweep_results.csv
+// Random request size in [1..MAX_REQ_SIZE]
+static inline size_t rand_size() { return (size_t)(rand() % MAX_REQ_SIZE) + 1; }
 
-Writes zoned_results.csv (one row per run) and prints a summary table.
-Uses the parenthesised MAX_REQ_SIZE, like the single-heap runs (use --original-macro to keep the provided one).
-"""
-import argparse, csv, os, re, statistics as st, subprocess, sys, tempfile, time
+int main(void) {
+    srand(time(0)); // seed the rng
+  
+    size_t success = 0;                          // # successful allocations so far
+    size_t before_first_failure = N_REQUESTS;    // stays N_REQUESTS if no failure occurs
+    double ext_frag_max = 0.0;                   // running max of (1 - L/F)
+    size_t freelist_len_max = 0;                 // running max of free-list length
+    size_t total_requested = 0;                  // total bytes requested across all attempts
+    size_t total_allocated = 0;                  // total bytes allocated (successful requests only)
+    size_t requested_before_first_failure = 0;   // bytes requested strictly before the first failure
+    double mem_ut_fail = 0.0;                    // fraction of memory utilized at first failure [0,1] 
+    double bytes_to_fail_turnover = 0.0;         // how many MEM_SIZEs worths of data we served before the first failure?
+    int failure_seen = 0;
 
-SOURCES = ["allocator.c", "freelist.c"]
-STRESS_SRC = "allocation_stress_test_zones.c"
-NUM = r"([0-9]+(?:\.[0-9]+)?)"
+    
+    // per-zone maximum external fragmentation (added for Task 5)
+    double zone_frag_max[ZONE_COUNT] = {0.0};
 
-COLUMNS = [
-    "run", "mem_size_MB", "total_requests", "memory_requested_MB", "memory_allocated_MB",
-    "successful_allocations", "successful_requests_pct", "successful_bytes_pct",
-    "requests_before_first_failure", "mem_allocated_before_failure_MB", "free_mem_at_failure_KB",
-    "request_size_at_failure_KB", "utilization_at_failure", "BTF_x_MEM_SIZE",
-    "freelist_final", "freelist_max", "extfrag_final", "extfrag_max",
-    "tiny_frag_final", "tiny_frag_max", "small_frag_final", "small_frag_max",
-    "medium_frag_final", "medium_frag_max", "failed",
-]
+    size_t fail_nodes = 0, fail_F = 0, fail_L = 0;
+    size_t fail_req_size = 0;
 
+    // per-zone free memory and largest free block at the first failure (added for Task 5)
+    size_t fail_zone_F[ZONE_COUNT] = {0}, fail_zone_L[ZONE_COUNT] = {0};
 
-def grab(pat, text):
-    m = re.search(pat, text)
-    return m.group(1) if m else ""
+    // Keep up to LIVE live allocations at any time
+    void *pool[LIVE];
+    for (size_t k = 0; k < LIVE; ++k) pool[k] = NULL;
 
+    size_t idx = 0;
 
-def section(text, start, end=None):
-    i = text.find(start)
-    if i < 0:
-        return ""
-    j = text.find(end, i + len(start)) if end else -1
-    return text[i:j] if j >= 0 else text[i:]
+    for (size_t i = 0; i < N_REQUESTS; ++i) {
+        // Allocation request
+        size_t sz = rand_size();
+        total_requested += sz;
+        if (!failure_seen) requested_before_first_failure += sz;
 
+        void *p = smalloc(sz);
 
-def parse(out):
-    overall = section(out, "Overall:", "Success Ratios:")
-    ratios = section(out, "Success Ratios:", "Before Heap Overflow")
-    fail = section(out, "Before Heap Overflow", "Freelist Length:")
-    flen = section(out, "Freelist Length:", "External Fragmentation (1 - L/F):")
-    frag = section(out, "External Fragmentation (1 - L/F):", "External Fragmentation per Zone")
-    zone = section(out, "External Fragmentation per Zone")
-    row = {
-        "mem_size_MB": grab(r"Total Memory:\s*" + NUM, overall),
-        "total_requests": grab(r"Requests:\s*([0-9]+)", overall),
-        "memory_requested_MB": grab(r"Memory Requested:\s*" + NUM, overall),
-        "memory_allocated_MB": grab(r"Memory Allocated:\s*" + NUM, overall),
-        "successful_allocations": grab(r"Successful Allocations:\s*([0-9]+)", ratios),
-        "successful_requests_pct": grab(r"Successful Requests:\s*" + NUM, ratios),
-        "successful_bytes_pct": grab(r"Successful Allocation \(bytes\):\s*" + NUM, ratios),
-        "requests_before_first_failure": grab(r"Requests:\s*([0-9]+)", fail),
-        "mem_allocated_before_failure_MB": grab(r"Memory Allocated:\s*" + NUM, fail),
-        "free_mem_at_failure_KB": grab(r"Free Memory at Failure:.*\(" + NUM + r" KB\)", fail),
-        "request_size_at_failure_KB": grab(r"Request Size at Failure:\s*" + NUM, fail),
-        "utilization_at_failure": grab(r"Memory Utilization at Failure:\s*" + NUM, fail),
-        "BTF_x_MEM_SIZE": grab(r"\(BTF\):\s*" + NUM, fail),
-        "freelist_final": grab(r"Final:\s*([0-9]+)", flen),
-        "freelist_max": grab(r"Maximum:\s*([0-9]+)", flen),
-        "extfrag_final": grab(r"Final:\s*" + NUM, frag),
-        "extfrag_max": grab(r"Maximum:\s*" + NUM, frag),
-        "failed": int("(No failure occurred)" not in fail and "Before Heap Overflow" in out),
+        if (p) {
+            success++;
+            total_allocated += sz;
+
+            // Keep up to LIVE active allocations: overwrite round-robin slot
+            if (pool[idx]) sfree(pool[idx]);   // drop the old one in this slot
+            pool[idx] = p;
+            idx = (idx + 1) % LIVE;
+        } else if (before_first_failure == N_REQUESTS) {
+            // First failure observed on this request
+            before_first_failure = i;
+            failure_seen = 1;
+            requested_before_first_failure -= sz;   // exclude failing request
+            fail_req_size = sz;
+
+            allocator_stats(&fail_nodes, &fail_F, &fail_L); // snapshot free memory at failure
+            for (int z = 0; z < ZONE_COUNT; ++z) {          // per-zone snapshot (Task 5)
+                size_t zn = 0;
+                allocator_zone_stats((zone_id_t)z, &zn, &fail_zone_F[z], &fail_zone_L[z]);
+            }
+            
+            mem_ut_fail = 1.0 - (fail_F*1.0 / (MEM_SIZE*1.0));
+            bytes_to_fail_turnover = (requested_before_first_failure * 1.0) / (MEM_SIZE * 1.0);
+        }
+
+        // Every D_FREQ requests, free a random live slot to create holes
+        if ((i + 1) % D_FREQ == 0) {
+            size_t k = (size_t)(rand() % LIVE);
+            if (pool[k]) { sfree(pool[k]); pool[k] = NULL; }
+        }
+
+        // Update running maxes: external fragmentation and free-list length
+        size_t nodes = 0, F = 0, L = 0;
+        allocator_stats(&nodes, &F, &L);
+       
+
+        if (nodes > freelist_len_max) freelist_len_max = nodes;
+
+        // per-zone fragmentation (added for Task 5)
+        for (int z = 0; z < ZONE_COUNT; ++z) {
+            size_t zn = 0, zF = 0, zL = 0;
+            allocator_zone_stats((zone_id_t)z, &zn, &zF, &zL);
+            double zf = (zF > 0) ? (1.0 - (double)zL / (double)zF) : 0.0;
+            if (zf > zone_frag_max[z]) zone_frag_max[z] = zf;
+        }
+
+        double ext_frag = (F > 0) ? (1.0 - (double)L / (double)F) : 0.0;
+        if (ext_frag > ext_frag_max) ext_frag_max = ext_frag;
     }
-    for name in ("TINY", "SMALL", "MEDIUM"):
-        m = re.search(name + r"\s+Final:\s*" + NUM + r"\s+Maximum:\s*" + NUM, zone)
-        row[name.lower() + "_frag_final"] = m.group(1) if m else ""
-        row[name.lower() + "_frag_max"] = m.group(2) if m else ""
-    return row
 
+    // Final stats (end-of-run)
+    size_t final_nodes = 0, final_F = 0, final_L = 0;
+    allocator_stats(&final_nodes, &final_F, &final_L);
+    
+    if (final_nodes > freelist_len_max) freelist_len_max = final_nodes;
 
-def fix_macro(text):
-    pat = re.compile(r"^(\s*#define\s+MAX_REQ_SIZE\b)[ \t]+([^/\n]*?)[ \t]*(//.*)?$", re.M)
-    def wrap(m):
-        val = m.group(2).strip()
-        if not val.startswith("("):
-            val = f"({val})"
-        return f"{m.group(1)} {val} {m.group(3) or ''}".rstrip()
-    return pat.sub(wrap, text, count=1)
+    double final_ext_frag = (final_F > 0) ? (1.0 - (double)final_L / (double)final_F) : 0.0;
 
+    // Success ratios, etc.
+    double success_rate_req   = N_REQUESTS ? (double)success / (double)N_REQUESTS : 0.0;
+    double success_rate_bytes = total_requested ? (double)total_allocated / (double)total_requested : 0.0;
 
-def num(rows, key):
-    v = [float(r[key]) for r in rows if r.get(key) not in ("", None)]
-    return v
+    // Print Report
+    printf("\nOverall: \n");
+    printf("\tTotal Memory: %.2f MB\n", MEM_SIZE / (1024.0 * 1024.0));
+    printf("\tRequests: %zu\n", (size_t)N_REQUESTS);
+    printf("\tMemory Requested: %.2f MB\n", total_requested / (1024.0 * 1024.0));
+    printf("\tMemory Allocated: %.2f MB\n", total_allocated / (1024.0 * 1024.0));
+    
+    printf("\nSuccess Ratios: \n");
+    printf("\tSuccessful Allocations: %zu\n", success);
+    printf("\tSuccessful Requests: %.2f%%\n", 100.0 * success_rate_req);
+    printf("\tSuccessful Allocation (bytes): %.2f%%\n", 100.0 * success_rate_bytes);
 
+    printf("\nBefore Heap Overflow (First Failure): \n");
+    printf("\tRequests: %zu\n",
+           (before_first_failure == N_REQUESTS) ? (size_t)N_REQUESTS : before_first_failure);
 
-def fmt(v):
-    if not v:
-        return "n/a"
-    lo, hi, mean = min(v), max(v), st.mean(v)
-    return f"{mean:,.4g}  ({lo:,.4g} to {hi:,.4g})" if len(v) > 1 else f"{mean:,.4g}"
+    if (before_first_failure == N_REQUESTS) {
+        printf("\tMemory Allocated: %.2f MB\n", total_requested / (1024.0 * 1024.0));
+        printf("\t(No failure occurred)\n");
+    } else {
+        printf("\tMemory Allocated: %.2f MB\n",
+               requested_before_first_failure / (1024.0 * 1024.0));
+        // Print free memory available and request size at failure
+        printf("\tFree Memory at Failure: %.2f MB (%.2f KB)\n",
+               fail_F / (1024.0 * 1024.0), fail_F / 1024.0);
+        printf("\tRequest Size at Failure: %.2f KB\n", fail_req_size / 1024.0);
+        printf("\tMemory Utilization at Failure: %.2f\n", mem_ut_fail);
+        printf("\tBytes-to-Failure Turnover (BTF): %.2f x MEM_SIZE\n", bytes_to_fail_turnover);
+        // Per-zone state at the first failure (added for Task 5)
+        static const char *fz_names[ZONE_COUNT] = { "TINY", "SMALL", "MEDIUM" };
+        printf("\nFree Memory per Zone at First Failure (free KB / largest block KB / zone size KB):\n");
+        for (int z = 0; z < ZONE_COUNT; ++z)
+            printf("\t%-6s Free: %.2f   Largest: %.2f   Size: %.2f\n", fz_names[z],
+                   fail_zone_F[z] / 1024.0, fail_zone_L[z] / 1024.0,
+                   allocator_zone_size((zone_id_t)z) / 1024.0);
+    }
+    
+    printf("\nFreelist Length: \n");
+    printf("\tFinal: %zu\n", final_nodes);
+    printf("\tMaximum: %zu\n", freelist_len_max);
 
+    printf("\nExternal Fragmentation (1 - L/F): \n");
+    printf("\tFinal: %.4f\n", final_ext_frag);
+    printf("\tMaximum: %.4f\n", ext_frag_max);
 
-def main():
-    ap = argparse.ArgumentParser()
-    ap.add_argument("--runs", type=int, default=5)
-    ap.add_argument("--out", default="zoned_results.csv")
-    ap.add_argument("--compare", help="single-heap sweep_results.csv to compare against (Case 3 best-fit rows)")
-    ap.add_argument("--stress", default=STRESS_SRC, help="stress test source file (default: %(default)s)")
-    ap.add_argument("--original-macro", action="store_true", help="keep the provided MAX_REQ_SIZE definition")
-    args = ap.parse_args()
+    // Per-zone external fragmentation (added for Task 5)
+    static const char *zone_names[ZONE_COUNT] = { "TINY", "SMALL", "MEDIUM" };
+    printf("\nExternal Fragmentation per Zone (1 - L/F): \n");
+    for (int z = 0; z < ZONE_COUNT; ++z) {
+        size_t zn = 0, zF = 0, zL = 0;
+        allocator_zone_stats((zone_id_t)z, &zn, &zF, &zL);
+        double zf = (zF > 0) ? (1.0 - (double)zL / (double)zF) : 0.0;
+        printf("\t%-6s Final: %.4f   Maximum: %.4f\n", zone_names[z], zf, zone_frag_max[z]);
+    }
+    printf("\tOverall (combined L and F) Final: %.4f   Maximum: %.4f\n", final_ext_frag, ext_frag_max);
 
-    for f in SOURCES + [args.stress]:
-        if not os.path.exists(f):
-            sys.exit(f"Missing {f}: run this from the folder with the zoned files.")
-    text = open(args.stress).read()
-    if "allocator_zone_stats" not in text:
-        sys.exit(f"{args.stress} has no per-zone fragmentation code (allocator_zone_stats). "
-                 "Use the zoned version of the stress test, not the original.")
-    if not args.original_macro:
-        text = fix_macro(text)
+    printf("\n");
 
-    rows = []
-    with tempfile.TemporaryDirectory() as tmp:
-        src = os.path.join(tmp, "zoned_stress.c")
-        open(src, "w").write(text)
-        binary = os.path.join(tmp, "zoned_stress")
-        r = subprocess.run(["gcc", "-Wall", "-Wextra", "-O1", "-g", "-I", ".", "-o", binary, *SOURCES, src],
-                           capture_output=True, text=True)
-        if r.returncode != 0:
-            sys.exit("Build failed:\n" + r.stderr)
-        if r.stderr.strip():
-            print("compiler warnings:\n" + r.stderr)
-        for i in range(1, args.runs + 1):
-            out = subprocess.run([binary], capture_output=True, text=True, timeout=900).stdout
-            row = parse(out)
-            row["run"] = i
-            rows.append(row)
-            print(f"run {i}: success {row['successful_requests_pct']}%  BTF {row['BTF_x_MEM_SIZE'] or 'n/a'}  "
-                  f"frag tiny/small/medium {row['tiny_frag_final']}/{row['small_frag_final']}/{row['medium_frag_final']}")
-            time.sleep(1.1)   # the test seeds rand() with time(0)
-
-    with open(args.out, "w", newline="") as f:
-        w = csv.DictWriter(f, fieldnames=COLUMNS)
-        w.writeheader()
-        w.writerows(rows)
-
-    print(f"\nZoned allocator, best-fit + merge, {args.runs} runs: mean (min to max)")
-    for k in COLUMNS[1:-1]:
-        print(f"  {k:34s} {fmt(num(rows, k))}")
-
-    if args.compare:
-        with open(args.compare) as f:
-            single = [r for r in csv.DictReader(f)
-                      if r["case"] == "3" and r["fit"] == "best-fit" and r["merge"] == "on" and not r["param"]]
-        if not single:
-            print("\n(no Case 3 best-fit rows found in the comparison file)")
-        else:
-            print(f"\nComparison with single heap (Case 3, best-fit + merge, {len(single)} runs), mean (min to max)")
-            print(f"  {'metric':34s} {'zoned':34s} single heap")
-            for k in ["successful_allocations", "successful_requests_pct", "successful_bytes_pct",
-                      "BTF_x_MEM_SIZE", "freelist_final", "freelist_max", "extfrag_final", "extfrag_max"]:
-                print(f"  {k:34s} {fmt(num(rows, k)):34s} {fmt(num(single, k))}")
-    print(f"\nPer-run rows written to {args.out}")
-
-
-if __name__ == "__main__":
-    main()
+    return 0;
+}
